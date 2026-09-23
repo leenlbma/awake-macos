@@ -1,0 +1,280 @@
+#!/bin/bash
+# Awake macOS CLI -- managed-install-id: awake-cli-v1
+# Compatible with the Bash 3.2 shipped with macOS. No additional runtime needed.
+set -u
+export LC_ALL=C
+umask 077
+RED='' GREEN='' CYAN='' RESET=''
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  RED=$'\033[31m'; GREEN=$'\033[32m'; CYAN=$'\033[36m'; RESET=$'\033[0m'
+fi
+say() { printf '%s\n' "$*"; }
+ok() { printf '%s%s%s\n' "$GREEN" "$*" "$RESET"; }
+err() { printf '%s错误：%s%s\n' "$RED" "$*" "$RESET" >&2; }
+die() { err "$*"; exit 1; }
+[ "$(/usr/bin/uname -s)" = Darwin ] || die 'awake 仅支持 macOS。'
+STATE_DIR="${HOME:?HOME 未设置}/Library/Application Support/Awake"
+STATE="$STATE_DIR/background.pid"
+LOCK="$STATE_DIR/control.lock"
+LOCKED=0
+cleanup() {
+  if [ "$LOCKED" = 1 ]; then /bin/rm -f "$LOCK"; LOCKED=0; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+init_state() {
+  [ ! -L "$STATE_DIR" ] || { err "状态目录不能是符号链接：$STATE_DIR"; return 1; }
+  /bin/mkdir -p "$STATE_DIR" || return 1
+  [ "$(/usr/bin/stat -f '%u' "$STATE_DIR")" = "$(/usr/bin/id -u)" ] || {
+    err '状态目录不属于当前用户。'; return 1;
+  }
+  /bin/chmod 700 "$STATE_DIR" || return 1
+  [ ! -L "$STATE" ] && [ ! -L "$LOCK" ] || { err '状态文件或锁文件不能是符号链接。'; return 1; }
+}
+lock_state() {
+  process_access || return 1
+  init_state || return 1
+  local n=0
+  while ! /usr/bin/shlock -p "$$" -f "$LOCK"; do
+    n=$((n + 1))
+    [ "$n" -lt 5 ] || { err '另一个 awake 操作正在进行，请稍后重试。'; return 1; }
+    /bin/sleep 1
+  done
+  LOCKED=1
+}
+birth() { /bin/ps -p "$1" -o lstart= 2>/dev/null; }
+command_line() { /bin/ps -ww -p "$1" -o command= 2>/dev/null; }
+process_access() {
+  /bin/ps -p "$$" -o pid= >/dev/null 2>&1 || {
+    err '当前环境不允许读取进程列表；请在 macOS 终端中运行。未改动状态记录。'; return 1;
+  }
+}
+live() {
+  local st
+  st=$(/bin/ps -p "$1" -o stat= 2>/dev/null) || return 1
+  case "$st" in ''|*Z*) return 1;; esac
+  /bin/kill -0 "$1" 2>/dev/null
+}
+valid_pid() { [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]] && [ "$1" -le 2147483647 ]; }
+# Never source a PID file. A reused PID must also match creation time and command.
+read_state() {
+  local version extra
+  SPID='' SBIRTH='' SARGS='' SMODE=''
+  [ -f "$STATE" ] || return 1
+  {
+    IFS= read -r version && IFS= read -r SPID && IFS= read -r SBIRTH &&
+    IFS= read -r SARGS && IFS= read -r SMODE
+  } < "$STATE" || return 1
+  [ "$version" = awake-v1 ] && valid_pid "$SPID" && [ -n "$SBIRTH" ] || return 1
+  case "$SARGS" in
+    '-i'|'-di') ;;
+    *) [[ "$SARGS" =~ ^-i\ -[tw]\ [1-9][0-9]*$ ]] || return 1;;
+  esac
+  matches "$SPID" "$SBIRTH" "/usr/bin/caffeinate $SARGS"
+}
+matches() {
+  live "$1" && [ "$(birth "$1")" = "$2" ] && [ "$(command_line "$1")" = "$3" ]
+}
+clear_stale() {
+  if [ -e "$STATE" ]; then
+    /bin/rm -f "$STATE" || return 1
+    say '已清理失效的状态记录（未向其他进程发送信号）。'
+  fi
+}
+start_bg() {
+  local mode="$1" args="$2" pid started actual tmp
+  shift 2
+  lock_state || return 1
+  if read_state; then
+    if [ "$SARGS" = "$args" ]; then
+      say "已经运行：$SMODE（PID $SPID）。定时任务不会重新计时。"
+      cleanup; return 0
+    fi
+    err "已有后台任务：$SMODE（PID $SPID）。请先运行 awake stop，再切换模式。"
+    cleanup; return 1
+  fi
+  clear_stale || { cleanup; return 1; }
+  # nohup + redirected standard streams allow the launching terminal to close.
+  /usr/bin/nohup /usr/bin/caffeinate "$@" </dev/null >/dev/null 2>&1 &
+  pid=$!
+  # Wait until nohup has exec'd caffeinate, before recording its identity.
+  local n=0
+  while [ "$n" -lt 20 ]; do
+    actual=$(command_line "$pid")
+    [ "$actual" = "/usr/bin/caffeinate $args" ] && break
+    live "$pid" || break
+    /bin/sleep 0.05
+    n=$((n + 1))
+  done
+  started=$(birth "$pid")
+  if ! matches "$pid" "$started" "/usr/bin/caffeinate $args"; then
+    # Only cancel a still-owned child; do not wait indefinitely on a failed probe.
+    if jobs -pr | /usr/bin/grep -qx "$pid"; then /bin/kill -TERM "$pid" 2>/dev/null || true; fi
+    err 'caffeinate 未能保持运行；绑定的进程可能已经结束。'
+    cleanup; return 1
+  fi
+  tmp=$(/usr/bin/mktemp "$STATE_DIR/.record.XXXXXX") || {
+    /bin/kill "$pid" 2>/dev/null; cleanup; return 1;
+  }
+  if ! printf 'awake-v1\n%s\n%s\n%s\n%s\n' "$pid" "$started" "$args" "$mode" > "$tmp" ||
+     ! /bin/mv -f "$tmp" "$STATE"; then
+    /bin/rm -f "$tmp"
+    matches "$pid" "$started" "/usr/bin/caffeinate $args" && /bin/kill "$pid" 2>/dev/null
+    err '无法保存状态，已取消启动。'; cleanup; return 1
+  fi
+  disown "$pid" 2>/dev/null || true
+  cleanup
+  ok "已启动：$mode（PID $pid）。"
+  say '可按 Control + Command + Q 锁屏；停止请运行 awake stop。'
+}
+stop_bg() {
+  local n=0
+  lock_state || return 1
+  if ! read_state; then
+    clear_stale; say '当前没有由 awake 管理的后台任务。'; cleanup; return 0
+  fi
+  if ! /bin/kill -TERM "$SPID" 2>/dev/null; then
+    if matches "$SPID" "$SBIRTH" "/usr/bin/caffeinate $SARGS"; then
+      err "无法停止 PID $SPID。"; cleanup; return 1
+    fi
+  fi
+  while matches "$SPID" "$SBIRTH" "/usr/bin/caffeinate $SARGS"; do
+    n=$((n + 1))
+    [ "$n" -le 20 ] || { err '进程尚未退出，保留状态以便重试。'; cleanup; return 1; }
+    /bin/sleep 0.05
+  done
+  /bin/rm -f "$STATE"
+  cleanup; ok '已停止 awake 后台防睡眠任务。'
+}
+duration() {
+  local value="$1" number unit seconds
+  [[ "$value" =~ ^[1-9][0-9]{0,5}[smh]$ ]] || {
+    err '时长格式：30m、2h、8h 或 60s；使用正整数，最长 365 天。'; return 1;
+  }
+  number=${value%?}; unit=${value: -1}
+  case "$unit" in s) seconds=$number;; m) seconds=$((number * 60));; h) seconds=$((number * 3600));; esac
+  [ "$seconds" -le 31536000 ] || { err '时长不能超过 365 天。'; return 1; }
+  start_bg "定时 $value（允许息屏）" "-i -t $seconds" -i -t "$seconds"
+}
+bind_pid() {
+  valid_pid "$1" || { err 'PID 必须是 1–2147483647 的整数，不能有前导零。'; return 1; }
+  live "$1" || { err "PID $1 不存在、已结束，或当前用户无权访问。"; return 1; }
+  [ "$1" != "$$" ] || { err '不能绑定当前 awake 自身。'; return 1; }
+  start_bg "绑定 PID $1（允许息屏）" "-i -w $1" -i -w "$1"
+}
+run_command() {
+  [ "$#" -gt 0 ] && [ -n "$1" ] || { err '请指定命令，例如 awake run python3 agent.py'; return 1; }
+  local executable
+  executable=$(type -P -- "$1") || { err "找不到可执行程序：$1。请检查安装和 PATH。"; return 127; }
+  shift
+  say '命令运行期间保持系统唤醒；命令结束后自动释放。'
+  cleanup
+  # exec preserves normal terminal signals and caffeinate's command exit status.
+  exec /usr/bin/caffeinate -i "$executable" "$@"
+}
+status() {
+  lock_state || return 1
+  if read_state; then ok "awake 后台任务：$SMODE（PID $SPID）";
+  else clear_stale; say 'awake 后台任务：未运行'; fi
+  cleanup
+  say ''; say '所有可见的 caffeinate 进程（也可能属于其他程序）：'
+  /usr/bin/pgrep -x caffeinate | while IFS= read -r pid; do
+    /bin/ps -ww -p "$pid" -o pid=,user=,etime=,command=
+  done
+  say ''; say 'macOS 电源断言（pmset assertions）：'
+  /usr/bin/pmset -g assertions
+}
+stop_all() {
+  local pids=() births=() cmds=() pid cmd answer i failed=0
+  process_access || return 1
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    cmd=$(command_line "$pid")
+    pids+=("$pid"); births+=("$(birth "$pid")"); cmds+=("$cmd")
+  done < <(/usr/bin/pgrep -x caffeinate)
+  [ "${#pids[@]}" -gt 0 ] || { say '没有发现 caffeinate 进程。'; return 0; }
+  say '警告：这会停止以下所有 caffeinate，影响其他程序及 awake run 的防睡眠保护。'
+  say '对应的 Agent/子命令可能继续运行，但将失去这些进程提供的防睡眠保护。'
+  for ((i=0; i<${#pids[@]}; i++)); do printf '  PID %s  %s\n' "${pids[$i]}" "${cmds[$i]}"; done
+  [ -t 0 ] || { err 'stop-all 必须在交互终端中确认。'; return 1; }
+  printf '确认请输入 STOP-ALL（其他输入取消）：'
+  IFS= read -r answer || return 1
+  [ "$answer" = STOP-ALL ] || { say '已取消。'; return 0; }
+  for ((i=0; i<${#pids[@]}; i++)); do
+    if matches "${pids[$i]}" "${births[$i]}" "${cmds[$i]}"; then
+      /bin/kill -TERM "${pids[$i]}" 2>/dev/null || { err "无权停止 PID ${pids[$i]}。"; failed=1; }
+    fi
+  done
+  say '已向确认列表中仍匹配的进程发送停止请求。可运行 awake status 核查。'
+  return "$failed"
+}
+help_text() {
+  cat <<'HELP'
+Awake — macOS Agent 防睡眠小工具
+
+  awake                  中文交互菜单
+  awake on               系统不因空闲睡眠，允许屏幕熄灭
+  awake screen           系统和屏幕都保持唤醒
+  awake 8h / 2h / 30m     定时防睡眠，允许息屏（也支持 60s）
+  awake pid <PID>         绑定进程，进程退出后释放
+  awake run <命令...>     在 caffeinate 下执行命令，结束后释放
+  awake codex [参数...]   等价于 awake run codex [参数...]
+  awake claude [参数...]  等价于 awake run claude [参数...]
+  awake status           查看 caffeinate 和 pmset assertions
+  awake stop             只停止本工具管理的后台任务
+  awake stop-all         确认后停止所有可操作的 caffeinate
+  awake help             显示帮助
+
+后台模式只保留一个任务，重复启动不会重置计时；切换前请 awake stop。
+run/codex/claude 是前台任务，需保留终端，通常用 Control+C 结束命令。
+锁屏不等于睡眠；防空闲睡眠不能保证合盖、主动睡眠或低电量时继续运行。
+HELP
+}
+menu() {
+  local choice input rc
+  [ -t 0 ] || { help_text; err '菜单需要交互终端；脚本中请使用子命令。'; return 1; }
+  while true; do
+    printf '\n%s☕ Awake · macOS 防睡眠%s\n' "$CYAN" "$RESET"
+    cat <<'MENU'
+  1) 开启防睡眠（允许息屏）   2) 系统与屏幕常亮
+  3) 定时防睡眠               4) 绑定 PID
+  5) 执行命令                6) 启动 Codex
+  7) 启动 Claude             8) 查看状态
+  9) 停止本工具后台任务      10) 停止全部 caffeinate
+  h) 帮助                    0) 退出菜单（后台任务继续）
+MENU
+    printf '请选择：'; IFS= read -r choice || return 0
+    case "$choice" in
+      1) start_bg '系统保持唤醒（允许息屏）' '-i' -i;;
+      2) start_bg '系统和屏幕保持唤醒' '-di' -di;;
+      3) printf '输入时长，如 8h / 30m：'; IFS= read -r input || return 0; duration "$input";;
+      4) printf '输入目标 PID：'; IFS= read -r input || return 0; bind_pid "$input";;
+      5) say '输入命令行（按 zsh 语法执行，支持引号和管道；只运行你信任的命令）：'
+         printf '> '; IFS= read -r input || return 0
+         if [ -n "$input" ]; then (run_command /bin/zsh -l -c "$input"); rc=$?; say "命令已结束，退出码：$rc"; fi;;
+      6) (run_command codex); rc=$?; say "Codex 已结束，退出码：$rc";;
+      7) (run_command claude); rc=$?; say "Claude 已结束，退出码：$rc";;
+      8) status;; 9) stop_bg;; 10) stop_all;; h|H) help_text;; 0|q|Q) return 0;;
+      *) err '请选择菜单中的编号。';;
+    esac
+  done
+}
+single_arg() { [ "$#" -eq 1 ] || { err '该子命令不接受额外参数。运行 awake help 查看用法。'; return 1; }; }
+main() {
+  [ "$#" -gt 0 ] || { menu; return $?; }
+  case "$1" in
+    help|-h|--help) single_arg "$@" && help_text;;
+    on) single_arg "$@" && start_bg '系统保持唤醒（允许息屏）' '-i' -i;;
+    screen) single_arg "$@" && start_bg '系统和屏幕保持唤醒' '-di' -di;;
+    status) single_arg "$@" && status;;
+    stop) single_arg "$@" && stop_bg;;
+    stop-all) single_arg "$@" && stop_all;;
+    pid) [ "$#" -eq 2 ] || { err '用法：awake pid <PID>'; return 1; }; bind_pid "$2";;
+    run) shift; run_command "$@";;
+    codex|claude) run_command "$@";;
+    *) if [[ "$1" =~ ^[0-9] ]]; then single_arg "$@" && duration "$1";
+       else err "未知子命令：$1。运行 awake help 查看用法。"; return 1; fi;;
+  esac
+}
+main "$@"
