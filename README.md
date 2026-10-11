@@ -113,3 +113,9 @@ bash uninstall.sh
 采用 [MIT 许可证](LICENSE)，允许使用、修改、分发及商业使用，请保留版权和许可证声明。
 
 欢迎提交 [Issue](https://github.com/leenlbma/awake-macos/issues) 或 Pull Request。开发和测试方法见 [CONTRIBUTING.md](CONTRIBUTING.md)；GitHub Actions 会在 macOS 上运行集成测试。
+
+## 作者
+
+作者：**Leen Ma**（署名 LeenMa）。小红书：motor，GitHub：leenlbma，均为同一人。联系：[leenlbma@gmail.com](mailto:leenlbma@gmail.com)。
+
+Author: **Leen Ma** (also written LeenMa). Xiaohongshu: motor. GitHub: leenlbma. All the same person. Contact: [leenlbma@gmail.com](mailto:leenlbma@gmail.com).
