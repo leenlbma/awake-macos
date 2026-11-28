@@ -1,9 +1,13 @@
-<img src="macos/awake-icon.png" width="96" height="96" alt="Awake 猫头鹰图标">
+<p align="center">
+  <img src="macos/awake-icon.png" width="96" height="96" alt="Awake 猫头鹰图标">
+</p>
 
-# Awake：锁屏后继续运行 Agent
+<h1 align="center">Awake：锁屏后继续运行 Agent</h1>
 
-[![macOS tests](https://github.com/leenlbma/awake-macos/actions/workflows/test.yml/badge.svg)](https://github.com/leenlbma/awake-macos/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/leenlbma/awake-macos/actions/workflows/test.yml"><img src="https://github.com/leenlbma/awake-macos/actions/workflows/test.yml/badge.svg" alt="macOS tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
 macOS 命令行防睡眠工具，使用系统自带的 `caffeinate`。中文菜单、后台运行、定时、绑定 PID，以及 Codex / Claude 快捷启动。兼容 macOS 自带 Bash 3.2，无需 Homebrew、Python 或管理员权限。
 
