@@ -1,3 +1,5 @@
+<img src="macos/awake-icon.png" width="96" height="96" alt="Awake 猫头鹰图标">
+
 # Awake：锁屏后继续运行 Agent
 
 [![macOS tests](https://github.com/leenlbma/awake-macos/actions/workflows/test.yml/badge.svg)](https://github.com/leenlbma/awake-macos/actions/workflows/test.yml)
@@ -5,9 +7,15 @@
 
 macOS 命令行防睡眠工具，使用系统自带的 `caffeinate`。中文菜单、后台运行、定时、绑定 PID，以及 Codex / Claude 快捷启动。兼容 macOS 自带 Bash 3.2，无需 Homebrew、Python 或管理员权限。
 
-## 安装
+## 从 Dock 启动
 
-从 [Releases](https://github.com/leenlbma/awake-macos/releases/latest) 下载 `awake-macos.zip`。
+1. [下载 Awake for macOS](https://github.com/leenlbma/awake-macos/releases/latest/download/awake-macos.zip)，解压后将 **Awake.app** 移到“应用程序”文件夹。
+2. 把 **Awake.app** 从“应用程序”拖到 Dock 的应用区。点一下猫头鹰，就会在终端打开中文菜单。应用自带所需脚本，可以直接使用。
+3. 选 **1** 允许息屏，或选 **3** 输入时长。看到“已启动”后可以关闭这个菜单窗口，再按 **Control + Command + Q** 锁屏。若另一个终端正在前台运行 Agent，请保留那个终端窗口。
+
+发布包未经过 Apple 公证。首次打开若遇到系统拦截，可核对下载来源后，在“系统设置 → 隐私与安全性”中为 Awake 选择“仍要打开”。卸载 Dock 入口时，从 Dock 移除图标，再将 Awake.app 移到废纸篓。若还开着后台防睡眠任务，先在菜单里选 **9**。
+
+## 安装命令行工具（可选）
 
 解压 ZIP，打开终端，输入 `bash `（末尾有空格），把 `install.sh` 拖入终端，然后按回车。也可以进入解压目录执行：
 

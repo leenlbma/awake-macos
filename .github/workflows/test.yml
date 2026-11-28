@@ -16,3 +16,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test macOS process lifecycle and isolated installation
         run: python3 tests/test_awake.py
+      - name: Build and check downloadable app
+        run: |
+          ./scripts/package-macos.sh
+          ditto -x -k dist/awake-macos.zip "$RUNNER_TEMP/awake-package"
+          app="$RUNNER_TEMP/awake-package/awake/Awake.app"
+          plutil -lint "$app/Contents/Info.plist"
+          test -x "$app/Contents/MacOS/Awake"
+          cmp awake "$app/Contents/Resources/Awake.command"
+          "$app/Contents/Resources/Awake.command" help
+          test -s "$app/Contents/Resources/Awake.icns"

@@ -4,6 +4,8 @@
 
 主程序和安装脚本使用 macOS 自带的 Bash 3.2。运行工具不需要额外依赖；开发测试需要 Python 3，仅使用标准库。
 
+在仓库根目录执行 `./scripts/package-macos.sh` 可生成 `dist/awake-macos.zip`。其中的 Awake.app 和命令行入口共用仓库根目录的 `awake`。应用的启动器、图标与版本信息位于 `macos/`。
+
 在 macOS 仓库根目录运行：
 
 ```bash
